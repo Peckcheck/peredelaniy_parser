@@ -1,0 +1,56 @@
+name: collect
+
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ["docs/index.html", "freelancer_bot/**", ".github/workflows/collect.yml"]
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: collect
+  cancel-in-progress: false
+
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Collect leads
+        run: python -m freelancer_bot.collect
+        env:
+          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+      - name: Commit data
+        id: commit
+        run: |
+          git config user.name "lead-bot"
+          git config user.email "lead-bot@users.noreply.github.com"
+          git add docs/data
+          if git diff --cached --quiet; then
+            echo "deploy=false" >> "$GITHUB_OUTPUT"
+          else
+            if git diff --cached --quiet -- docs/data/leads.json; then echo "deploy=false" >> "$GITHUB_OUTPUT"; else echo "deploy=true" >> "$GITHUB_OUTPUT"; fi
+            git commit -m "update leads [skip ci]"
+            git push
+          fi
+      - uses: actions/configure-pages@v5
+        if: steps.commit.outputs.deploy == 'true' || github.event_name != 'schedule'
+      - uses: actions/upload-pages-artifact@v3
+        if: steps.commit.outputs.deploy == 'true' || github.event_name != 'schedule'
+        with:
+          path: docs
+      - id: deployment
+        uses: actions/deploy-pages@v4
+        if: steps.commit.outputs.deploy == 'true' || github.event_name != 'schedule'
